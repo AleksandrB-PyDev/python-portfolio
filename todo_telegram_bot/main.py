@@ -4,6 +4,11 @@ import logging
 from aiogram import Bot, Dispatcher, types
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, message
 from aiogram.filters import Command, callback_data
+import requests
+from datetime import datetime
+
+API_KEY = ""
+Chat_id = ""
 
 class DataBase:
     def __init__(self, db_file="tasks.db"):
@@ -40,6 +45,23 @@ class DataBase:
             await db.execute("UPDATE tasks SET is_done = ? WHERE id = ? AND user_id = ?", (1, task_id, user_id))
             await db.commit()
 
+def get_weather(city):
+    url = f"https://api.openweathermap.org/data/2.5/weather?q={city}&appid={API_KEY}&units=metric&lang=ru"
+
+    response = requests.get(url)
+
+    if response.status_code == 200:
+
+        data = response.json()
+
+        temp = data["main"]["temp"]
+        feels = data["main"]["feels_like"]
+        desc = data["weather"][0]["description"]
+
+        return f"🌍 {city}\n🌡 Температура: {temp}°C\n🤔 Ощущается: {feels}°C\n☁️ {desc.capitalize()}"
+    else:
+        return f"Не получилось получить данные. Проверьте название города."
+
 TOKEN = ""
 
 logging.basicConfig(level=logging.INFO)
@@ -47,14 +69,31 @@ bot = Bot(token=TOKEN)
 dp = Dispatcher()
 db = DataBase()
 
+async def morning_digest():
+    print("фоновая задача на 8 утра запущена")
+    while True:
+        now = datetime.now()
+
+        if now.hour == 8 and now.minute == 0:
+            weather_text = get_weather("Moscow")
+
+            await bot.send_message(chat_id=Chat_id, text=f"☀️ Доброе утро!\n\n{weather_text}")
+            await asyncio.sleep(60)
+        else:
+            await asyncio.sleep(30)
+
+
 async def main():
     await db.init_db()
     print("бот запущен")
+
+    asyncio.create_task(morning_digest())
     await dp.start_polling(bot)
 
 @dp.message(Command('start'))
 async def cmd_start(message: types.Message):
     await message.answer("Введите /menu, чтобы посмотреть действия")
+    print(message.from_user.id)
 
 @dp.message(Command('menu'))
 async def cmd_menu(message: types.Message):
@@ -62,7 +101,8 @@ async def cmd_menu(message: types.Message):
         [InlineKeyboardButton(text="добавить", callback_data="add_task")],
         [InlineKeyboardButton(text="удалить", callback_data="delete_task")],
         [InlineKeyboardButton(text="показать", callback_data="get_task")],
-        [InlineKeyboardButton(text="выполнить", callback_data="done")]
+        [InlineKeyboardButton(text="выполнить", callback_data="done")],
+        [InlineKeyboardButton(text="Посмотреть погоду", callback_data="get_weather")]
     ])
     await message.answer("Меню:", reply_markup=keyboard)
 
@@ -121,6 +161,15 @@ async def cmd_done(message: types.Message):
     except ValueError:
         await message.answer("это не число, поробуйте снова")
 
+@dp.message(Command('weather'))
+async def cmd_weather(message: types.Message):
+    parts = message.text.split(" ", maxsplit=1)
+    if len(parts) < 2:
+        await message.answer("Использование: /weather Moscow")
+        return
+    weather_text = get_weather(parts[1])
+    await message.answer(weather_text)
+
 @dp.callback_query()
 async def callback_query(callback: types.CallbackQuery):
     if callback.data == "add_task":
@@ -139,6 +188,8 @@ async def callback_query(callback: types.CallbackQuery):
         task_id = int(callback.data.split("_")[1])
         await db.delete_task(task_id, callback.from_user.id)
         await callback.message.answer("задача удалена")
+    elif callback.data == "get_weather":
+        await callback.message.answer("введите /weather <город>")
 
     await callback.answer()
 
